@@ -185,6 +185,14 @@ export function ToastTossDismiss({
     c.vx = vx
     c.vy = vy
     c.va = clamp((vx - vy) * 0.0045, -9, 9)
+    // Move focus before the outgoing toast becomes inert, but leave focus elsewhere alone.
+    if (c.el.contains(c.el.ownerDocument.activeElement)) {
+      const i = s.cards.indexOf(c)
+      const next = s.cards.slice(i + 1).find((o) => o.mode !== 'gone')
+        ?? s.cards.slice(0, i).reverse().find((o) => o.mode !== 'gone')
+      const target = next?.el.querySelector<HTMLButtonElement>(':scope > button') ?? layer.current
+      target?.focus({ preventScroll: true })
+    }
     c.el.inert = true
     if (reduced || !enabled) {
       s.cards = s.cards.filter((o) => o !== c)
@@ -315,6 +323,7 @@ export function ToastTossDismiss({
         role="region"
         aria-label="Notifications"
         aria-live="polite"
+        tabIndex={-1}
         style={{
           position: fixed ? 'fixed' : 'absolute',
           inset: 0,
