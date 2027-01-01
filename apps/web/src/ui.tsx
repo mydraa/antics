@@ -1,4 +1,4 @@
-import { Component, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Component, Suspense, lazy, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { SHOW_FROM, useLikes } from './likes'
@@ -98,7 +98,19 @@ function Palette({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState('')
   const [active, setActive] = useState(0)
   const navigate = useNavigate()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const listId = useId()
+  const optionId = (i: number) => `${listId}-option-${i}`
+
+  useLayoutEffect(() => {
+    const modal = dialog.current!
+    modal.showModal()
+    input.current?.focus()
+    // Closing before unmount lets the browser restore the previously focused element.
+    return () => modal.close()
+  }, [])
 
   const sections = useMemo<{ title: string; rows: Row[] }[]>(() => {
     if (q.trim()) {
@@ -121,10 +133,9 @@ function Palette({ onClose }: { onClose: () => void }) {
   }, [q])
   const rows = sections.flatMap((s) => s.rows)
 
-  useEffect(() => setActive(0), [q])
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [active])
+  }, [active, q])
 
   const go = (r?: Row) => {
     if (!r) return
@@ -134,47 +145,72 @@ function Palette({ onClose }: { onClose: () => void }) {
 
   // portalled to <body>: the blurred top bar would otherwise trap position:fixed
   return createPortal(
-    <div className="palette-back" onMouseDown={onClose}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Search components" onMouseDown={(e) => e.stopPropagation()}>
+    <dialog
+      className="palette-back"
+      ref={dialog}
+      aria-label="Search components"
+      onCancel={(e) => (e.preventDefault(), onClose())}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          e.preventDefault()
+          onClose()
+        }
+      }}
+      onKeyDown={(e) => {
+        // The combobox is the sole tab stop; options are reached with the arrow keys.
+        if (e.key === 'Tab') {
+          e.preventDefault()
+          input.current?.focus()
+        }
+      }}
+    >
+      <div className="palette">
         <input
-          autoFocus
+          ref={input}
           value={q}
           placeholder={`Search ${ANTICS.length} components by name, tag or moment…`}
           aria-label="Search"
-          onChange={(e) => setQ(e.target.value)}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={true}
+          aria-controls={listId}
+          aria-activedescendant={rows[active] ? optionId(active) : undefined}
+          onChange={(e) => (setQ(e.target.value), setActive(0))}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose()
-            else if (e.key === 'ArrowDown') (e.preventDefault(), setActive((i) => Math.min(rows.length - 1, i + 1)))
+            if (e.key === 'ArrowDown') (e.preventDefault(), setActive((i) => Math.max(0, Math.min(rows.length - 1, i + 1))))
             else if (e.key === 'ArrowUp') (e.preventDefault(), setActive((i) => Math.max(0, i - 1)))
             else if (e.key === 'Enter') go(rows[active])
           }}
         />
-        <div className="palette-list" ref={list} role="listbox">
-          {sections.map((section) => (
-            <div key={section.title}>
-              <div className="palette-title">{section.title}</div>
-              {section.rows.map((r) => {
-                const i = rows.indexOf(r)
-                return (
-                  <div
-                    key={r.key}
-                    role="option"
-                    aria-selected={i === active}
-                    className="palette-row"
-                    onMouseMove={() => setActive(i)}
-                    onClick={() => go(r)}
-                  >
-                    <span className="palette-name">{r.title}</span>
-                    <span className="palette-sub">{r.sub}</span>
-                    {r.badge && <span className={`badge${r.badge === 'New' ? '' : ' season'}`}>{r.badge}</span>}
-                    <span className="palette-tags">{r.tags?.map((t) => `#${t}`).join(' ')}</span>
-                  </div>
-                )
-              })}
-            </div>
-          ))}
+        <div className="palette-list" ref={list} tabIndex={-1}>
+          <div id={listId} role="listbox" aria-label="Search results">
+            {sections.map((section) => (
+              <div key={section.title} role="group" aria-label={section.title}>
+                <div className="palette-title" aria-hidden="true">{section.title}</div>
+                {section.rows.map((r) => {
+                  const i = rows.indexOf(r)
+                  return (
+                    <div
+                      key={r.key}
+                      id={optionId(i)}
+                      role="option"
+                      aria-selected={i === active}
+                      className="palette-row"
+                      onMouseMove={() => setActive(i)}
+                      onClick={() => go(r)}
+                    >
+                      <span className="palette-name">{r.title}</span>
+                      <span className="palette-sub">{r.sub}</span>
+                      {r.badge && <span className={`badge${r.badge === 'New' ? '' : ' season'}`}>{r.badge}</span>}
+                      <span className="palette-tags">{r.tags?.map((t) => `#${t}`).join(' ')}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            ))}
+          </div>
           {!rows.length && (
-            <div className="palette-empty">
+            <div className="palette-empty" role="status">
               Nothing matches “{q}”. Try a moment like <b>loading</b>, <b>404</b> or <b>diwali</b>.
             </div>
           )}
@@ -185,7 +221,7 @@ function Palette({ onClose }: { onClose: () => void }) {
           <span>esc close</span>
         </div>
       </div>
-    </div>,
+    </dialog>,
     document.body,
   )
 }
